@@ -4,13 +4,18 @@ Review a task, revise the wording, and give Codex the exact draft you approved. 
 
 ## Native Codex workflow
 
-Start `codex` in this checkout. Type your task normally. Codex shows a **Proposed prompt** or asks a clarifying question. Describe an edit for a new draft, reply **Run it** on its own to execute the latest draft, or reply **Cancel** to discard it. In another project, start a request with `$prompt-review` to opt in for that task. Each Codex session keeps its own approval state.
+Start `codex` in this checkout and type a task. In another project, prefix the task with `$prompt-review`. Codex asks a clarifying question or shows a **Proposed prompt**, the current model, a suggested model and reasoning effort, and a short reason. Suggestions use the models listed in the local Codex catalog and the active model.
 
-Example conversation:
+| Reply | What happens |
+| --- | --- |
+| **Run it** | Run the latest draft once with the active model and settings. |
+| **Run suggested** | Run with the suggested model. If a switch is needed, enter the displayed `/model` command in the composer, then reply **Run suggested** again. The draft stays pending until Codex reports the suggested model. |
+| **Rephrase** | Get new wording for the same task. You can also type a specific change. The replacement draft gets its own recommendation. |
+| **Cancel it** or **Cancel** | Discard the pending draft, including during a model switch. |
 
-1. You type “Use the shell to print apricot.”
-2. Codex drafts the task. You type “Change apricot to peach.”
-3. Codex shows the revised draft. You type **Run it**. Codex runs the approved task and reports the output.
+Reasoning effort is advisory. Use the Codex model picker to adjust it. Switching models applies to the session. If a suggestion is missing or unavailable, **Run it** and **Rephrase** remain available.
+
+Try “Use the shell to print apricot.” Reply “Change apricot to peach,” then **Run it**. The shell should print `peach`. To exercise the other path, ask for a draft using a different available model and reply **Run suggested**.
 
 ### Install or update
 
@@ -41,7 +46,7 @@ For example, ask Codex to write a word into a file, then change the word before 
 
 ## Observability
 
-The application sends OpenTelemetry spans to the Langfuse OTLP/HTTP endpoint. They contain the original request, each draft or clarification, each review decision, the approved prompt, and the result. The native workflow records inputs and outputs of supported completed tools on the approved turn. Native traces share the Codex chat session ID. The standalone CLI records completed items from the Codex JSON event stream and prints its session ID at startup. Neither interface records internal model request bodies.
+The application sends OpenTelemetry spans to the Langfuse OTLP/HTTP endpoint. They contain the original request, each draft or clarification, each review decision, the approved prompt, and the result. The native workflow records inputs and outputs of supported completed tools on the approved turn. Native traces share the Codex chat session ID. The draft, choice and result observations record the recommendation and the model reported by Codex. A pending switch has its own observation. The standalone CLI records completed items from the Codex JSON event stream and prints its session ID at startup. Neither interface records internal model request bodies.
 
 If the server is unavailable, the CLI queues spans in `$XDG_STATE_HOME/prompt-review` (default `~/.local/state/prompt-review`). The queue is scoped to the configured endpoint and public key. It can contain complete prompts and tool results. It lives outside the Git working tree. Once the server is reachable, `python3 review.py --sync` retries pending uploads, or the next normal run will retry them. An interrupted acknowledgement can lead to a repeated delivery. Run `--sync` when the interactive client is idle.
 

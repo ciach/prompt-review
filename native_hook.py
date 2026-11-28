@@ -152,7 +152,7 @@ def transition(state, event, default):
                         reply + " Keep the draft pending. Use no tools."
                     ), ("suggestion-pending", prompt, suggested)
 
-            state.update(phase="execute", turn=turn, draft=None)
+            state.update(phase="execute", turn=turn, draft=None, choice=command)
             return instructions(
                 "Execute only the approved draft below. Normal permissions still apply.\n\n"
                 + previous
@@ -246,6 +246,27 @@ def record(state, event, entry, folder):
         journal.session = event["session_id"]
         journal.trace_id, journal.parent = state["trace"], state["root"]
         name, inp, output = entry
+        if name in {
+            "draft",
+            "suggestion-pending",
+            "approved",
+            "result",
+            "cancelled",
+            "revision",
+        }:
+            inp = {
+                "input": inp,
+                "suggested": state.get("suggested"),
+                "choice": state.get("choice")
+                if name == "result"
+                else (
+                    event.get("prompt", "").strip()
+                    if name
+                    in {"approved", "suggestion-pending", "cancelled", "revision"}
+                    else None
+                ),
+                "observed_model": event.get("model"),
+            }
         with journal.observation(name, inp) as span:
             span["output"] = output
         if name in ("result", "closed"):
