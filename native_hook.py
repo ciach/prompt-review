@@ -127,23 +127,47 @@ def transition(state, event, default):
             return {}, None
         previous = state.get("draft")
         phase = state.get("phase")
-        if command == "run it" and active and phase == "pending" and previous:
+        ready = active and phase == "pending" and previous
+        cancel = command in ("cancel", "cancel it")
+        run = command in ("run it", "run suggested")
+        if ready and run:
+            if command == "run suggested":
+                suggested = state.get("suggested")
+                if not suggested or event.get("model") != suggested["model"]:
+                    state["turn"] = turn
+                    if suggested:
+                        switch = "/model " + suggested["model"]
+                        if suggested["effort"] != "current":
+                            switch += " --reasoning=" + suggested["effort"]
+                        reply = (
+                            f"Tell the user to enter `{switch}` in the Codex composer, then reply "
+                            "Run suggested again. The switch changes this chat's model."
+                        )
+                    else:
+                        reply = (
+                            "Explain that this draft has no verified model recommendation. "
+                            "Offer Rephrase for a fresh suggestion or Run it with the current model."
+                        )
+                    return instructions(
+                        reply + " Keep the draft pending. Use no tools."
+                    ), ("suggestion-pending", prompt, suggested)
+
             state.update(phase="execute", turn=turn, draft=None)
             return instructions(
                 "Execute only the approved draft below. Normal permissions still apply.\n\n"
                 + previous
             ), ("approved", prompt, previous)
-        if command in ("run it", "cancel"):
+        if run or cancel or (command == "rephrase" and not ready):
             if not active:
                 state.clear()
             state.update(active=True, phase="closed", turn=turn, draft=None)
             reply = (
                 "Confirm cancellation."
-                if command == "cancel"
-                else "Tell the user there is no pending draft to approve."
+                if cancel
+                else "Tell the user there is no pending draft for this action."
             )
             return instructions(reply + " Use no tools."), (
-                "cancelled" if command == "cancel" else "no-draft",
+                "cancelled" if cancel else "no-draft",
                 prompt,
                 None,
             )
@@ -166,6 +190,11 @@ def transition(state, event, default):
             candidates=candidates,
         )
         context = f"Active model: {current or 'unknown'}. Candidate models and efforts: {json.dumps(candidates)}"
+        if command == "rephrase" and previous:
+            context += (
+                "\nReword this latest draft while preserving its task and constraints:\n"
+                + previous
+            )
         return instructions(GUIDE + "\n\n" + context), (
             "revision" if revision else "request",
             prompt,

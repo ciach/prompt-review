@@ -77,6 +77,65 @@ class GateTests(unittest.TestCase):
             self.send("UserPromptSubmit", "d", prompt="Run it")[1][0], "no-draft"
         )
 
+    def prepare_suggestion(self):
+        candidates = {"demo-model": {"efforts": ["low"]}}
+        with patch("native_hook.model_catalog", return_value=candidates):
+            self.send("UserPromptSubmit", "a", prompt="Write mango")
+        self.send(
+            "Stop",
+            "a",
+            last_assistant_message="**Proposed prompt**\n> Write mango.\n\n**Suggested model** `demo-model` · `low`",
+        )
+
+    def test_switch_waits_and_can_run_exact_draft(self):
+        self.prepare_suggestion()
+        for model in (None, "another"):
+            response, entry = self.send(
+                "UserPromptSubmit", "b", prompt="Run suggested", model=model
+            )
+            self.assertIn(
+                "/model demo-model --reasoning=low",
+                response["hookSpecificOutput"]["additionalContext"],
+            )
+            self.assertEqual(entry[0], "suggestion-pending")
+            self.assertTrue(self.send("PreToolUse", "b", tool_name="Bash")[0])
+            self.send("Stop", "b", last_assistant_message="Please switch")
+        _, entry = self.send(
+            "UserPromptSubmit", "c", prompt="Run suggested", model="demo-model"
+        )
+        self.assertEqual(entry, ("approved", "Run suggested", "Write mango."))
+
+    def test_switch_can_be_cancelled_rephrased_or_overridden(self):
+        for choice in ("Cancel it", "Rephrase", "Run it"):
+            self.prepare_suggestion()
+            self.send("UserPromptSubmit", "b", prompt="Run suggested", model="another")
+            response, entry = self.send(
+                "UserPromptSubmit", "c", prompt=choice, model="another"
+            )
+            if choice == "Rephrase":
+                self.assertIn(
+                    "Write mango.", response["hookSpecificOutput"]["additionalContext"]
+                )
+                self.assertIsNone(self.state["suggested"])
+                self.assertIsNone(self.state["draft"])
+                self.assertEqual(entry[0], "revision")
+            elif choice == "Cancel it":
+                self.assertEqual(entry[0], "cancelled")
+                self.assertIsNone(self.state["draft"])
+            else:
+                self.assertEqual(entry[0], "approved")
+            self.state.clear()
+
+    def test_draft_from_previous_version_can_still_run(self):
+        self.state.update(active=True, phase="pending", draft="Old draft")
+        self.assertEqual(
+            self.send("UserPromptSubmit", "b", prompt="Run suggested")[1][0],
+            "suggestion-pending",
+        )
+        self.assertEqual(
+            self.send("UserPromptSubmit", "c", prompt="Run it")[1][2], "Old draft"
+        )
+
     def test_cancel_and_clarification(self):
         for reply in ("Which file?", "**Proposed prompt**\nUnquoted text"):
             self.send("UserPromptSubmit", "a", prompt="Edit file")
