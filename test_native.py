@@ -87,43 +87,100 @@ class GateTests(unittest.TestCase):
             last_assistant_message="**Proposed prompt**\n> Write mango.\n\n**Suggested model** `demo-model` · `low`",
         )
 
-    def test_switch_waits_and_can_run_exact_draft(self):
+    def approve_worker(self):
         self.prepare_suggestion()
-        for model in (None, "another"):
-            response, entry = self.send(
-                "UserPromptSubmit", "b", prompt="Run suggested", model=model
-            )
-            self.assertIn(
-                "/model demo-model --reasoning=low",
-                response["hookSpecificOutput"]["additionalContext"],
-            )
-            self.assertEqual(entry[0], "suggestion-pending")
-            self.assertTrue(self.send("PreToolUse", "b", tool_name="Bash")[0])
-            self.send("Stop", "b", last_assistant_message="Please switch")
-        _, entry = self.send(
-            "UserPromptSubmit", "c", prompt="Run suggested", model="demo-model"
+        reply, entry = self.send(
+            "UserPromptSubmit", "approve", prompt="Run suggested", model="another"
         )
         self.assertEqual(entry, ("approved", "Run suggested", "Write mango."))
+        return json.loads(
+            reply["hookSpecificOutput"]["additionalContext"].splitlines()[-1]
+        )
 
-    def test_switch_can_be_cancelled_rephrased_or_overridden(self):
-        for choice in ("Cancel it", "Rephrase", "Run it"):
-            self.prepare_suggestion()
-            self.send("UserPromptSubmit", "b", prompt="Run suggested", model="another")
-            response, entry = self.send(
-                "UserPromptSubmit", "c", prompt=choice, model="another"
+    def test_native_worker_owns_execution_and_returns_result(self):
+        args = self.approve_worker()
+        self.assertEqual(args["message"], "Write mango.")
+        self.assertEqual(args["model"], "demo-model")
+        self.assertEqual(args["reasoning_effort"], "low")
+
+        def start(params):
+            return self.send(
+                "PreToolUse",
+                "approve",
+                tool_name="collaborationspawn_agent",
+                tool_input=params,
+                tool_use_id="call",
             )
-            if choice == "Rephrase":
-                self.assertIn(
-                    "Write mango.", response["hookSpecificOutput"]["additionalContext"]
-                )
-                self.assertIsNone(self.state["suggested"])
-                self.assertIsNone(self.state["draft"])
-                self.assertEqual(entry[0], "revision")
-            elif choice == "Cancel it":
-                self.assertEqual(entry[0], "cancelled")
-                self.assertIsNone(self.state["draft"])
-            else:
-                self.assertEqual(entry[0], "approved")
+
+        for key, value in (
+            ("model", "another"),
+            ("reasoning_effort", "high"),
+            ("fork_turns", "all"),
+            ("task_name", "other"),
+        ):
+            self.assertTrue(start(dict(args, **{key: value}))[0])
+        self.assertEqual(start(args)[0], {})
+        self.assertTrue(start(args)[0])
+        self.assertTrue(self.send("PreToolUse", "approve", tool_name="Bash")[0])
+        worker = {"agent_id": "worker", "model": "demo-model"}
+        response, entry = self.send("SubagentStart", "child", **worker)
+        self.assertIn(
+            "Write mango.", response["hookSpecificOutput"]["additionalContext"]
+        )
+        self.assertEqual(entry[0], "worker-start")
+        self.assertTrue(
+            self.send(
+                "PreToolUse",
+                "child",
+                agent_id="other",
+                model="demo-model",
+                tool_name="Bash",
+            )[0]
+        )
+        self.assertEqual(
+            self.send("PreToolUse", "child", **worker, tool_name="Bash")[0], {}
+        )
+        self.assertEqual(
+            self.send(
+                "PostToolUse",
+                "child",
+                **worker,
+                tool_name="Bash",
+                tool_input="echo mango",
+                tool_response="mango",
+            )[1],
+            ("tool.Bash", "echo mango", "mango"),
+        )
+        self.assertEqual(
+            self.send(
+                "SubagentStop", "child", **worker, last_assistant_message="mango"
+            )[1][0],
+            "worker-result",
+        )
+        self.assertEqual(
+            self.send("Stop", "approve", last_assistant_message="mango")[1][0], "result"
+        )
+        self.assertFalse(self.state["active"])
+
+    def test_unavailable_spawn_leaves_draft_for_another_choice(self):
+        for choice in ("Cancel it", "Rephrase", "Run it"):
+            self.approve_worker()
+            self.assertEqual(
+                self.send("Stop", "approve", last_assistant_message="Unavailable")[1][
+                    0
+                ],
+                "dispatch-unavailable",
+            )
+            self.assertEqual(self.state["draft"], "Write mango.")
+            _, entry = self.send("UserPromptSubmit", "next", prompt=choice)
+            self.assertEqual(
+                entry[0],
+                {
+                    "Cancel it": "cancelled",
+                    "Rephrase": "revision",
+                    "Run it": "approved",
+                }[choice],
+            )
             self.state.clear()
 
     def test_draft_from_previous_version_can_still_run(self):

@@ -33,12 +33,12 @@ def instructions(text):
     }
 
 
-def deny():
+def deny(reason="Prompt review is awaiting approval of the latest draft."):
     return {
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "deny",
-            "permissionDecisionReason": "Prompt review is awaiting approval of the latest draft.",
+            "permissionDecisionReason": reason,
         }
     }
 
@@ -110,6 +110,91 @@ def locked_state(path):
             tmp.replace(path)
 
 
+def delegated_event(state, event):
+    name = event["hook_event_name"]
+    agent = event.get("agent_id")
+    suggested = state["suggested"]
+    if (
+        name == "SubagentStart"
+        and agent
+        and state.get("spawn_call")
+        and not state.get("worker")
+        and event.get("model") == suggested["model"]
+    ):
+        state["worker"] = agent
+        state["worker_turn"] = event["turn_id"]
+        return {
+            "hookSpecificOutput": {
+                "hookEventName": "SubagentStart",
+                "additionalContext": "Execute only this exact approved task, then report its result:\n\n"
+                + state["draft"],
+            }
+        }, ("worker-start", suggested, {"agent": agent, "model": event["model"]})
+    if (
+        agent
+        and agent == state.get("worker")
+        and event.get("turn_id") == state.get("worker_turn")
+        and event.get("model") == suggested["model"]
+    ):
+        if name == "SubagentStop":
+            state["worker_done"] = True
+            return {}, (
+                "worker-result",
+                {"agent": agent, "model": event["model"]},
+                event.get("last_assistant_message"),
+            )
+        if name == "PostToolUse":
+            return {}, (
+                "tool." + event["tool_name"],
+                event.get("tool_input"),
+                event.get("tool_response"),
+            )
+        if name == "PreToolUse" and not state.get("worker_done"):
+            return {}, None
+    supervisor = not agent and event.get("turn_id") == state["turn"]
+    if name == "PreToolUse":
+        tool = event.get("tool_name", "").removeprefix("collaboration").lstrip("._")
+        if supervisor and tool == "spawn_agent":
+            args = event.get("tool_input", {})
+            effort = suggested["effort"]
+            if (
+                not state.get("spawn_call")
+                and event.get("tool_use_id")
+                and args.get("model") == suggested["model"]
+                and args.get("task_name") == state["task_name"]
+                and args.get("fork_turns") == "none"
+                and (
+                    args.get("reasoning_effort")
+                    == (None if effort == "current" else effort)
+                )
+            ):
+                state["spawn_call"] = event["tool_use_id"]
+                return {}, None
+        if (
+            supervisor
+            and state.get("spawn_call")
+            and tool in {"wait_agent", "list_agents", "wait"}
+        ):
+            return {}, None
+        reason = "Use the approved native agent, model, effort and task name, then wait for its result."
+        return deny(reason), ("tool-blocked", event.get("tool_name"), None)
+    if supervisor and name == "Stop":
+        if not state.get("spawn_call"):
+            state.update(phase="pending")
+            return {}, (
+                "dispatch-unavailable",
+                suggested,
+                event.get("last_assistant_message"),
+            )
+        state.update(phase="idle", active=False, draft=None)
+        return {}, (
+            "result" if state.get("worker_done") else "dispatch-unconfirmed",
+            suggested,
+            event.get("last_assistant_message"),
+        )
+    return {}, None
+
+
 def transition(state, event, default):
     name = event["hook_event_name"]
     turn = event.get("turn_id")
@@ -133,24 +218,40 @@ def transition(state, event, default):
         if ready and run:
             if command == "run suggested":
                 suggested = state.get("suggested")
-                if not suggested or event.get("model") != suggested["model"]:
+                if not suggested:
                     state["turn"] = turn
-                    if suggested:
-                        switch = "/model " + suggested["model"]
-                        if suggested["effort"] != "current":
-                            switch += " --reasoning=" + suggested["effort"]
-                        reply = (
-                            f"Tell the user to enter `{switch}` in the Codex composer, then reply "
-                            "Run suggested again. The switch changes this chat's model."
-                        )
-                    else:
-                        reply = (
-                            "Explain that this draft has no verified model recommendation. "
-                            "Offer Rephrase for a fresh suggestion or Run it with the current model."
-                        )
                     return instructions(
-                        reply + " Keep the draft pending. Use no tools."
-                    ), ("suggestion-pending", prompt, suggested)
+                        "The draft has no verified recommendation. Offer Rephrase or Run it. Use no tools."
+                    ), ("suggestion-pending", prompt, None)
+                if (
+                    event.get("model") != suggested["model"]
+                    or suggested["effort"] != "current"
+                ):
+                    task_name = "prompt_review_" + secrets.token_hex(4)
+                    state.update(
+                        phase="delegate",
+                        turn=turn,
+                        choice=command,
+                        task_name=task_name,
+                        worker=None,
+                        worker_done=False,
+                        spawn_call=None,
+                    )
+                    args = {
+                        "task_name": task_name,
+                        "fork_turns": "none",
+                        "model": suggested["model"],
+                        "message": previous,
+                    }
+                    if suggested["effort"] != "current":
+                        args["reasoning_effort"] = suggested["effort"]
+                    return instructions(
+                        "The user selected Run suggested and authorizes one native Codex subagent. "
+                        "Call spawn_agent with the following arguments. Its message is the complete approved task. "
+                        "Wait for the final result with wait_agent and report it in this chat. "
+                        "If delegation fails, report that failure. Do not execute the task yourself or request a model switch.\n"
+                        + json.dumps(args, ensure_ascii=False)
+                    ), ("approved", prompt, previous)
 
             state.update(phase="execute", turn=turn, draft=None, choice=command)
             return instructions(
@@ -200,6 +301,8 @@ def transition(state, event, default):
             prompt,
             None,
         )
+    if state.get("phase") == "delegate":
+        return delegated_event(state, event)
     if name == "PreToolUse":
         same_turn = state.get("turn") == turn
         if (state.get("active") or same_turn) and not (
@@ -269,7 +372,7 @@ def record(state, event, entry, folder):
             }
         with journal.observation(name, inp) as span:
             span["output"] = output
-        if name in ("result", "closed"):
+        if name in ("result", "closed", "dispatch-unconfirmed"):
             journal.parent = None
             with journal.observation(
                 "native-prompt-review",

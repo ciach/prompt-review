@@ -11,7 +11,14 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-EVENTS = ("UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop")
+EVENTS = (
+    "UserPromptSubmit",
+    "PreToolUse",
+    "PostToolUse",
+    "SubagentStart",
+    "SubagentStop",
+    "Stop",
+)
 
 
 def main():
@@ -101,7 +108,7 @@ def main():
     with tempfile.NamedTemporaryFile(mode="w", dir=home, delete=False) as tmp:
         tmp.write(json.dumps(config, indent=2) + "\n")
     os.replace(tmp.name, path)
-    print("Installed prompt-review. In Codex, review its four entries in /hooks.")
+    print("Installed prompt-review. In Codex, review its six entries in /hooks.")
 
 
 if __name__ == "__main__":
