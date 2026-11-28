@@ -1,0 +1,5 @@
+interface:
+  display_name: "Prompt Review"
+  short_description: "Review and approve a task before Codex runs it"
+policy:
+  allow_implicit_invocation: false

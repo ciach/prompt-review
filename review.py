@@ -63,6 +63,7 @@ def codex(prompt, cwd, journal, *, editing):
         k: v for k, v in os.environ.items() if not k.startswith(("LANGFUSE_", "OTEL_"))
     }
     env.pop("TRACE_TO_LANGFUSE", None)
+    env["PROMPT_REVIEW_INTERFACE"] = "standalone"
     with tempfile.TemporaryDirectory() as out:
         reply = Path(out) / "reply"
         args.extend(["-o", str(reply), "-"])

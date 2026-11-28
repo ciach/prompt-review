@@ -1,19 +1,18 @@
 """Queue completed Langfuse OTLP spans on disk until the server accepts them."""
 
 import base64
-from contextlib import contextmanager
 import hashlib
 import json
 import os
-from pathlib import Path
 import secrets
 import sqlite3
 import sys
 import time
+import uuid
+from contextlib import contextmanager
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
-import uuid
 
 
 def attr(key, value):
@@ -56,12 +55,14 @@ class Journal:
         self.parent = None
 
     @contextmanager
-    def observation(self, name, input, kind="span"):
+    def observation(
+        self, name, input, kind="span", *, trace_id=None, span_id=None, started=None
+    ):
         outer = self.parent
         if outer is None:
-            self.trace_id = secrets.token_hex(16)
-        span_id = secrets.token_hex(8)
-        start = str(time.time_ns())
+            self.trace_id = trace_id or secrets.token_hex(16)
+        span_id = span_id or secrets.token_hex(8)
+        start = str(started or time.time_ns())
         result = {}
         self.parent = span_id
         try:
