@@ -9,11 +9,11 @@ Start `codex` in this checkout and type a task. In another project, prefix the t
 | Reply | What happens |
 | --- | --- |
 | **Run it** | Run the latest draft once with the active model and settings. |
-| **Run suggested** | Run with the suggested model. If a switch is needed, enter the displayed `/model` command in the composer, then reply **Run suggested** again. The draft stays pending until Codex reports the suggested model. |
+| **Run suggested** | Approve once. Codex starts a native agent for the approved draft with the suggested model and effort, waits, and reports the result here. If the active model already matches and the draft specifies current effort, Codex can execute directly. |
 | **Rephrase** | Get new wording for the same task. You can also type a specific change. The replacement draft gets its own recommendation. |
-| **Cancel it** or **Cancel** | Discard the pending draft, including during a model switch. |
+| **Cancel it** or **Cancel** | Discard the pending draft before execution. |
 
-Reasoning effort is advisory. Use the Codex model picker to adjust it. Switching models applies to the session. If a suggestion is missing or unavailable, **Run it** and **Rephrase** remain available.
+The worker shares the workspace and receives the standalone approved draft. Your chat keeps its model. If a suggestion is missing or unavailable, **Run it** and **Rephrase** remain available.
 
 Try “Use the shell to print apricot.” Reply “Change apricot to peach,” then **Run it**. The shell should print `peach`. To exercise the other path, ask for a draft using a different available model and reply **Run suggested**.
 
@@ -34,7 +34,7 @@ python3 install_native.py --configure-langfuse
 codex
 ```
 
-Open `/hooks` and review the prompt-review entries under UserPromptSubmit, PreToolUse, PostToolUse and Stop. After updating, open a fresh Codex session and review any changed hooks. The installer preserves other hooks and stores the Langfuse settings in `~/.config/prompt-review/langfuse.json` with owner-only permissions. Repeat the install command after rotating keys. Omitting the flag keeps existing settings. Without saved settings, the hook reads the variables from its environment.
+Open `/hooks` and review the prompt-review entries under UserPromptSubmit, PreToolUse, PostToolUse, SubagentStart, SubagentStop and Stop. After updating, open a fresh Codex session and review any changed hooks. The installer preserves other hooks and stores the Langfuse settings in `~/.config/prompt-review/langfuse.json` with owner-only permissions. Repeat the install command after rotating keys. Omitting the flag keeps existing settings. Without saved settings, the hook reads the variables from its environment.
 
 While a draft is pending, the skill asks Codex to wait and the PreToolUse hook denies supported local tools, including shell, file edits and local MCP tools. Approval applies to one turn. Codex hook coverage has limits, including hosted web search and input sent to an already running shell. Keep normal Codex permissions in place. [Codex hook coverage](https://learn.chatgpt.com/docs/hooks#tool-coverage)
 
@@ -46,7 +46,7 @@ For example, ask Codex to write a word into a file, then change the word before 
 
 ## Observability
 
-The application sends OpenTelemetry spans to the Langfuse OTLP/HTTP endpoint. They contain the original request, each draft or clarification, each review decision, the approved prompt, and the result. The native workflow records inputs and outputs of supported completed tools on the approved turn. Native traces share the Codex chat session ID. The draft, choice and result observations record the recommendation and the model reported by Codex. A pending switch has its own observation. The standalone CLI records completed items from the Codex JSON event stream and prints its session ID at startup. Neither interface records internal model request bodies.
+The application sends OpenTelemetry spans to the Langfuse OTLP/HTTP endpoint. They contain the original request, each draft or clarification, each review decision, the approved prompt, and the result. The native workflow records inputs and outputs of supported completed tools on the approved turn. Native traces share the Codex chat session ID. The draft, choice and result observations record the recommendation and the model reported by Codex. Delegated tasks record the worker model at startup, its supported tool calls and its final output separately from the supervising chat. The standalone CLI records completed items from the Codex JSON event stream and prints its session ID at startup. Neither interface records internal model request bodies.
 
 If the server is unavailable, the CLI queues spans in `$XDG_STATE_HOME/prompt-review` (default `~/.local/state/prompt-review`). The queue is scoped to the configured endpoint and public key. It can contain complete prompts and tool results. It lives outside the Git working tree. Once the server is reachable, `python3 review.py --sync` retries pending uploads, or the next normal run will retry them. An interrupted acknowledgement can lead to a repeated delivery. Run `--sync` when the interactive client is idle.
 
