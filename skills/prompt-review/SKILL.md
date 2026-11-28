@@ -1,12 +1,17 @@
 ---
 name: prompt-review
-description: Review and revise the user's task in the Codex conversation, then run the latest draft on explicit approval. Use when invoked for prompt review.
+description: Review and revise a task, recommend an execution model, and run the approved draft in the Codex conversation. Use when invoked for prompt review.
 ---
 
 Draft from the conversation alone. Keep the user's scope, language, constraints, and deliverable. Use no tools while drafting. If an ambiguity changes the work, ask one focused question and wait. Otherwise use this exact native Markdown layout:
 
 **Proposed prompt**
 > The complete standalone task. Prefix each line of the draft with a quote marker.
+
+**Current model** `active-model-slug`
+**Suggested model** `suggested-model-slug` · `effort`
+
+Replace the placeholders with the exact slugs and effort values from the hook context. Choose for the actual work and explain your reason in one short sentence below the model lines. Honor an explicit model preference if available. Favor fast models for routine tasks, and stronger reasoning for complex diagnosis or design. Use `current` for effort when keeping the current setting. If the catalog and active model are both unavailable, say the model is unknown and omit the suggestion. Keep model advice outside the quoted task.
 
 Add a short note outside the quote if you made an assumption. End with “Reply **Run it** to approve, describe an edit, or **Cancel**.” Stop here.
 

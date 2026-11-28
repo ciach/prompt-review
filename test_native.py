@@ -7,9 +7,32 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from native_hook import handle, transition
+from native_hook import handle, model_catalog, recommendation, transition
 
 ROOT = Path(__file__).parent.resolve()
+
+
+class RecommendationTests(unittest.TestCase):
+    def test_only_one_supported_displayed_recommendation(self):
+        choices = {"demo-model": {"efforts": ["low"]}}
+        line = "**Suggested model** `demo-model` · `low`"
+        self.assertEqual(
+            recommendation(line, choices), {"model": "demo-model", "effort": "low"}
+        )
+        for text in (
+            line.replace("low", "wrong"),
+            line.replace("demo-model", "other"),
+            f"{line}\n{line}",
+            "> " + line,
+        ):
+            self.assertIsNone(recommendation(text, choices))
+
+    def test_missing_catalog_keeps_active_model(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(os.environ, CODEX_HOME=tmp),
+        ):
+            self.assertEqual(set(model_catalog("custom")), {"custom"})
 
 
 class GateTests(unittest.TestCase):

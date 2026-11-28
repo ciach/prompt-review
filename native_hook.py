@@ -57,6 +57,44 @@ def draft_text(message):
     return "\n".join(quoted).strip()
 
 
+MODEL_LINE = re.compile(
+    r"^\*\*Suggested model\*\*\s+`([a-zA-Z0-9._-]+)` · `([a-zA-Z0-9_-]+)`[ \t]*$",
+    re.MULTILINE,
+)
+
+
+def model_catalog(current):
+    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    try:
+        models = json.loads((home / "models_cache.json").read_text())["models"]
+        catalog = {
+            m["slug"]: {
+                "description": m.get("description", ""),
+                "efforts": [
+                    level["effort"] for level in m.get("supported_reasoning_levels", [])
+                ],
+            }
+            for m in models
+            if m.get("visibility") == "list"
+        }
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        catalog = {}
+    if current and current not in catalog:
+        catalog[current] = {"description": "Current session model", "efforts": []}
+    return catalog
+
+
+def recommendation(message, candidates):
+    matches = MODEL_LINE.findall(message or "")
+    if len(matches) == 1:
+        model, effort = matches[0]
+        if model in candidates and (
+            effort == "current" or effort in candidates[model]["efforts"]
+        ):
+            return {"model": model, "effort": effort}
+    return None
+
+
 @contextmanager
 def locked_state(path):
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -117,8 +155,18 @@ def transition(state, event, default):
                 started=time.time_ns(),
                 original=prompt,
             )
-        state.update(active=True, phase="draft", turn=turn, draft=None)
-        return instructions(GUIDE), (
+        current = event.get("model")
+        candidates = model_catalog(current)
+        state.update(
+            active=True,
+            phase="draft",
+            turn=turn,
+            draft=None,
+            suggested=None,
+            candidates=candidates,
+        )
+        context = f"Active model: {current or 'unknown'}. Candidate models and efforts: {json.dumps(candidates)}"
+        return instructions(GUIDE + "\n\n" + context), (
             "revision" if revision else "request",
             prompt,
             None,
@@ -142,7 +190,13 @@ def transition(state, event, default):
         message = event.get("last_assistant_message") or ""
         phase = state["phase"]
         if phase == "draft":
-            state.update(phase="pending", draft=draft_text(message))
+            draft = draft_text(message)
+            candidates = state.pop("candidates", {})
+            state.update(
+                phase="pending",
+                draft=draft,
+                suggested=recommendation(message, candidates) if draft else None,
+            )
             return {}, ("draft" if state["draft"] else "clarification", None, message)
         if phase in ("execute", "closed"):
             state.update(active=False, phase="idle", draft=None)
