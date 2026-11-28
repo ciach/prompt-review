@@ -17,6 +17,7 @@ from telemetry import Journal
 
 MENTION = re.compile(r"^(?:\$prompt-review(?=\s|$)|\[\$prompt-review\]\([^)]+\))")
 HEADER = "**Proposed prompt**"
+SHORTCUTS = {"1": "run it", "2": "run suggested", "3": "rephrase", "4": "cancel it"}
 GUIDE = (
     (Path(__file__).parent / "skills/prompt-review/SKILL.md")
     .read_text()
@@ -247,6 +248,8 @@ def transition(state, event, default):
         previous = state.get("draft")
         phase = state.get("phase")
         ready = active and phase == "pending" and previous
+        if ready:
+            command = SHORTCUTS.get(command, command)
         cancel = command in ("cancel", "cancel it")
         run = command in ("run it", "run suggested")
         if ready and run:

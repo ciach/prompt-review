@@ -93,6 +93,44 @@ class GateTests(unittest.TestCase):
             last_assistant_message="**Proposed prompt**\n> Write mango.\n\n**Suggested model** `demo-model` · `low`",
         )
 
+    def test_numbered_choices_apply_to_the_displayed_draft(self):
+        for key, phase, action in (
+            ("1", "execute", "approved"),
+            ("2", "delegate", "approved"),
+            ("3", "draft", "revision"),
+            ("4", "closed", "cancelled"),
+        ):
+            with self.subTest(key=key):
+                self.state.clear()
+                self.prepare_suggestion()
+                response, entry = self.send(
+                    "UserPromptSubmit", "choice", prompt=key, model="another"
+                )
+                self.assertEqual((self.state["phase"], entry[0]), (phase, action))
+                if key in ("1", "2", "3"):
+                    self.assertIn(
+                        "Write mango.",
+                        response["hookSpecificOutput"]["additionalContext"],
+                    )
+                if key == "2":
+                    self.assertEqual(self.state["choice"], "run suggested")
+
+    def test_numbers_in_new_requests_clarifications_and_edits_remain_text(self):
+        self.assertEqual(
+            self.send("UserPromptSubmit", "a", prompt="1")[1], ("request", "1", None)
+        )
+        self.send("Stop", "a", last_assistant_message="How many files?")
+        self.assertEqual(
+            self.send("UserPromptSubmit", "b", prompt="4")[1], ("revision", "4", None)
+        )
+        self.send(
+            "Stop", "b", last_assistant_message="**Proposed prompt**\n> Use four files."
+        )
+        self.assertEqual(
+            self.send("UserPromptSubmit", "c", prompt="2 files instead")[1],
+            ("revision", "2 files instead", None),
+        )
+
     def approve_worker(self):
         self.prepare_suggestion()
         reply, entry = self.send(

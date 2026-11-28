@@ -6,12 +6,14 @@ Review a task, revise the wording, and give Codex the exact draft you approved. 
 
 Start `codex` in this checkout and type a task. In another project, prefix the task with `$prompt-review`. Codex asks a clarifying question or shows a **Proposed prompt**, the current model, a suggested model and reasoning effort, and a short reason. Suggestions use the models listed in the local Codex catalog and the active model.
 
-| Reply | What happens |
-| --- | --- |
-| **Run it** | Run the latest draft once with the active model and settings. |
-| **Run suggested** | Approve once. Codex starts a native agent for the approved draft with the suggested model and effort, waits, and reports the result here. If the active model already matches and the draft specifies current effort, Codex can execute directly. |
-| **Rephrase** | Get new wording for the same task. You can also type a specific change. The replacement draft gets its own recommendation. |
-| **Cancel it** or **Cancel** | Discard the pending draft before execution. |
+With a draft on screen, type a number and press Enter, or type the full reply. Numbers in a clarification or a longer edit are ordinary text.
+
+| Number | Reply | What happens |
+| --- | --- | --- |
+| `1` | **Run it** | Run the latest draft once with the active model and settings. |
+| `2` | **Run suggested** | Approve once. Codex starts a native agent for the approved draft with the suggested model and effort, waits, and reports the result here. If the active model already matches and the draft specifies current effort, Codex can execute directly. |
+| `3` | **Rephrase** | Get new wording for the same task. You can also type a specific change. The replacement draft gets its own recommendation. |
+| `4` | **Cancel it** or **Cancel** | Discard the pending draft before execution. |
 
 The worker shares the workspace and receives the standalone approved draft. Your chat keeps its model. If a suggestion is missing or unavailable, **Run it** and **Rephrase** remain available.
 
