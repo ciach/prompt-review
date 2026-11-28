@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from native_hook import (
     belongs_to_worker,
+    early_worker_result,
     handle,
     model_catalog,
     recommendation,
@@ -210,6 +211,30 @@ class GateTests(unittest.TestCase):
             self.send("Stop", "approve", last_assistant_message="mango")[1][0], "result"
         )
         self.assertFalse(self.state["active"])
+
+    def test_early_reply_requires_completed_output_from_same_dispatch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "state.json"
+            state = dict(phase="delegate", spawn_call="call", worker_done=False)
+            path.write_text(json.dumps(state))
+            self.assertEqual(early_worker_result(path, "call", timeout=0), {})
+            state.update(worker_done=True, short_result="quince")
+            path.write_text(json.dumps(state))
+            reply = early_worker_result(path, "call", timeout=0)
+            self.assertIn("quince", reply["hookSpecificOutput"]["additionalContext"])
+            self.assertEqual(early_worker_result(path, "other", timeout=0), {})
+            state["short_result"] = None
+            path.write_text(json.dumps(state))
+            self.assertEqual(early_worker_result(path, "call", timeout=0), {})
+
+    def test_readable_worker_names_stay_unique_after_reset(self):
+        first = self.approve_worker()
+        self.state.update(active=False, phase="idle")
+        self.send("UserPromptSubmit", "cancel", prompt="Cancel")
+        self.send("Stop", "cancel", last_assistant_message="Cancelled.")
+        second = self.approve_worker()
+        self.assertEqual(first["task_name"], "demo_model_1")
+        self.assertEqual(second["task_name"], "demo_model_2")
 
     def test_worker_identity_matches_parent_and_reserved_name(self):
         agent = "12345678-1234-1234-1234-123456789abc"

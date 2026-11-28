@@ -18,6 +18,11 @@ from telemetry import Journal
 MENTION = re.compile(r"^(?:\$prompt-review(?=\s|$)|\[\$prompt-review\]\([^)]+\))")
 HEADER = "**Proposed prompt**"
 SHORTCUTS = {"1": "run it", "2": "run suggested", "3": "rephrase", "4": "cancel it"}
+RESULT_STYLE = (
+    "Lead with the answer or deliverable. For shell output, show a short descriptive "
+    "label and the verbatim output in a fenced text block. Respect exact-output or "
+    "machine-readable formats. Report a failure plainly if one occurred."
+)
 GUIDE = (
     (Path(__file__).parent / "skills/prompt-review/SKILL.md")
     .read_text()
@@ -173,6 +178,9 @@ def delegated_event(state, event):
     ):
         if name == "SubagentStop":
             state["worker_done"] = True
+            message = event.get("last_assistant_message") or ""
+            if len(message) <= 4096:
+                state["short_result"] = message
             return {}, (
                 "worker-result",
                 {"agent": agent, "model": event["model"]},
@@ -221,6 +229,7 @@ def delegated_event(state, event):
                 suggested,
                 event.get("last_assistant_message"),
             )
+        state.pop("short_result", None)
         state.update(phase="idle", active=False, draft=None)
         return {}, (
             "result" if state.get("worker_done") else "dispatch-unconfirmed",
@@ -264,12 +273,18 @@ def transition(state, event, default):
                     event.get("model") != suggested["model"]
                     or suggested["effort"] != "current"
                 ):
-                    task_name = "prompt_review_" + secrets.token_hex(4)
+                    run_number = state.get("worker_runs", 0) + 1
+                    model_name = re.sub(
+                        r"[^a-z0-9]+", "_", suggested["model"].lower()
+                    ).strip("_")
+                    task_name = f"{model_name[:40] or 'worker'}_{run_number}"
                     state.update(
                         phase="delegate",
                         turn=turn,
                         choice=command,
                         task_name=task_name,
+                        worker_runs=run_number,
+                        short_result=None,
                         worker=None,
                         worker_done=False,
                         spawn_call=None,
@@ -284,20 +299,27 @@ def transition(state, event, default):
                         args["reasoning_effort"] = suggested["effort"]
                     return instructions(
                         "The user selected Run suggested and authorizes one native Codex subagent. "
-                        "Call spawn_agent with the following arguments. Its message is the complete approved task. "
-                        "Wait for the final result with wait_agent and report it in this chat. "
+                        "Start the agent directly; the CLI displays its progress. "
+                        "Use the following spawn_agent arguments. "
+                        "If the spawn hook returns the completed result or the worker has already sent its final answer, "
+                        "present that result immediately. Otherwise wait_agent until the worker reports its outcome. "
+                        + RESULT_STYLE
+                        + " "
                         "If delegation fails, report that failure. Do not execute the task yourself or request a model switch.\n"
                         + json.dumps(args, ensure_ascii=False)
                     ), ("approved", prompt, previous)
 
             state.update(phase="execute", turn=turn, draft=None, choice=command)
             return instructions(
-                "Execute only the approved draft below. Normal permissions still apply.\n\n"
+                RESULT_STYLE
+                + "\nExecute only the approved draft below. Normal permissions still apply.\n\n"
                 + previous
             ), ("approved", prompt, previous)
         if run or cancel or (command == "rephrase" and not ready):
             if not active:
+                worker_runs = state.get("worker_runs", 0)
                 state.clear()
+                state["worker_runs"] = worker_runs
             state.update(active=True, phase="closed", turn=turn, draft=None)
             reply = (
                 "Confirm cancellation."
@@ -427,6 +449,32 @@ def record(state, event, entry, folder):
         journal.db.close()
 
 
+def early_worker_result(path, call_id, timeout=12):
+    # State writes are atomic. Leave the lock free for the worker's Stop hook.
+    deadline = time.monotonic() + timeout
+    while True:
+        state = json.loads(path.read_text())
+        if state.get("phase") != "delegate" or state.get("spawn_call") != call_id:
+            return {}
+        if state.get("worker_done"):
+            result = state.get("short_result")
+            if result:
+                return {
+                    "hookSpecificOutput": {
+                        "hookEventName": "PostToolUse",
+                        "additionalContext": "The approved worker finished. Present its result now.\n"
+                        + RESULT_STYLE
+                        + "\nWorker output:\n"
+                        + result,
+                    }
+                }
+            return {}
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return {}
+        time.sleep(min(remaining, 0.15))
+
+
 def handle(event, project):
     if os.getenv("PROMPT_REVIEW_INTERFACE") == "standalone":
         return {}
@@ -445,6 +493,15 @@ def handle(event, project):
     with locked_state(path) as state:
         response, entry = transition(state, event, default)
         snapshot = state.copy()
+    if (
+        event["hook_event_name"] == "PostToolUse"
+        and snapshot.get("phase") == "delegate"
+        and not event.get("agent_id")
+        and event.get("turn_id") == snapshot["turn"]
+        and event.get("tool_use_id")
+        and event["tool_use_id"] == snapshot.get("spawn_call")
+    ):
+        return early_worker_result(path, event["tool_use_id"])
     try:
         record(snapshot, event, entry, folder)
     except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as error:
