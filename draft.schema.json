@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "kind": {"type": "string", "enum": ["draft", "question"]},
+    "text": {"type": "string"},
+    "explanation": {"type": "string"}
+  },
+  "required": ["kind", "text", "explanation"]
+}

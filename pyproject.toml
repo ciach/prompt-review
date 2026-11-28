@@ -1,0 +1,6 @@
+[project]
+name = "codex-prompt-review"
+version = "0.1.0"
+description = "Review Codex prompts before execution and trace each decision in Langfuse"
+requires-python = ">=3.11"
+dependencies = []
