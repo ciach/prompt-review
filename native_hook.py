@@ -397,13 +397,15 @@ def record(state, event, entry, folder):
             inp = {
                 "input": inp,
                 "suggested": state.get("suggested"),
-                "choice": state.get("choice")
-                if name == "result"
-                else (
-                    event.get("prompt", "").strip()
-                    if name
-                    in {"approved", "suggestion-pending", "cancelled", "revision"}
-                    else None
+                "choice": (
+                    state.get("choice")
+                    if name == "result"
+                    else (
+                        event.get("prompt", "").strip()
+                        if name
+                        in {"approved", "suggestion-pending", "cancelled", "revision"}
+                        else None
+                    )
                 ),
                 "observed_model": event.get("model"),
             }

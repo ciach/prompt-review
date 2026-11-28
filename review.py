@@ -167,11 +167,15 @@ def review(original, workspace, lf):
                 with lf.observation("review-decision", text) as decision:
                     decision["output"] = {
                         "reply": answer,
-                        "kind": "cancel"
-                        if choice == "cancel"
-                        else "approve"
-                        if choice == "run it" and not question
-                        else "revise",
+                        "kind": (
+                            "cancel"
+                            if choice == "cancel"
+                            else (
+                                "approve"
+                                if choice == "run it" and not question
+                                else "revise"
+                            )
+                        ),
                     }
                 if choice == "cancel":
                     task["output"] = {"status": "cancelled"}

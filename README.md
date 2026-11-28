@@ -56,6 +56,8 @@ Tracing uses the configured Langfuse destination. Use HTTPS across untrusted net
 
 ## Verify
 
-Run `python3 -m unittest -v`. Native tests cover session isolation, revision, stale approvals, cancellation, tool decisions and repeat installation. The standalone tests start a temporary loopback HTTP receiver, verify the approved revision is the only request dispatched, check cancellation, and check that an unavailable receiver leaves the trace in the queue.
+Run `make check` with uv installed to lint with Ruff, check formatting with Black, and run the tests. GitHub Actions runs the same command on pushes and pull requests. Use `make format` to apply automatic lint fixes and formatting. The locked development tools are separate from the standard-library runtime.
+
+To run just the tests, use `python3 -m unittest -v`. Native tests cover session isolation, revision, stale approvals, cancellation, tool decisions and repeat installation. The standalone tests start a temporary loopback HTTP receiver, verify the approved revision is the only request dispatched, check cancellation, and check that an unavailable receiver leaves the trace in the queue.
 
 [Langfuse OTLP integration](https://langfuse.com/integrations/native/opentelemetry) · [Codex CLI](https://developers.openai.com/codex/cli/)
