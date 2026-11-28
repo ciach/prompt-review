@@ -7,7 +7,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from native_hook import handle, model_catalog, recommendation, transition
+from native_hook import (
+    belongs_to_worker,
+    handle,
+    model_catalog,
+    recommendation,
+    transition,
+)
 
 ROOT = Path(__file__).parent.resolve()
 
@@ -123,7 +129,12 @@ class GateTests(unittest.TestCase):
         self.assertTrue(start(args)[0])
         self.assertTrue(self.send("PreToolUse", "approve", tool_name="Bash")[0])
         worker = {"agent_id": "worker", "model": "demo-model"}
-        response, entry = self.send("SubagentStart", "child", **worker)
+        with patch("native_hook.belongs_to_worker", return_value=False):
+            self.assertEqual(
+                self.send("SubagentStart", "unrelated", **worker), ({}, None)
+            )
+        with patch("native_hook.belongs_to_worker", return_value=True):
+            response, entry = self.send("SubagentStart", "child", **worker)
         self.assertIn(
             "Write mango.", response["hookSpecificOutput"]["additionalContext"]
         )
@@ -161,6 +172,29 @@ class GateTests(unittest.TestCase):
             self.send("Stop", "approve", last_assistant_message="mango")[1][0], "result"
         )
         self.assertFalse(self.state["active"])
+
+    def test_worker_identity_matches_parent_and_reserved_name(self):
+        agent = "12345678-1234-1234-1234-123456789abc"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / f"rollout-test-{agent}.jsonl"
+            event = {
+                "agent_id": agent,
+                "session_id": "parent",
+                "agent_transcript_path": str(path),
+            }
+            meta = {
+                "id": agent,
+                "parent_thread_id": "parent",
+                "agent_path": "/root/expected",
+            }
+            path.write_text(
+                json.dumps({"type": "session_meta", "payload": meta}) + "\n"
+            )
+            self.assertTrue(belongs_to_worker(event, "expected"))
+            self.assertFalse(belongs_to_worker(event, "unrelated"))
+            self.assertFalse(
+                belongs_to_worker(dict(event, session_id="other"), "expected")
+            )
 
     def test_unavailable_spawn_leaves_draft_for_another_choice(self):
         for choice in ("Cancel it", "Rephrase", "Run it"):

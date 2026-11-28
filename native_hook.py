@@ -10,6 +10,7 @@ import sqlite3
 import sys
 import time
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
 from telemetry import Journal
@@ -110,6 +111,38 @@ def locked_state(path):
             tmp.replace(path)
 
 
+def belongs_to_worker(event, task_name):
+    """Match the native agent path even when two same-model agents start together."""
+    agent = event["agent_id"]
+    if not re.fullmatch(r"[0-9a-fA-F-]{36}", agent):
+        return False
+    paths = []
+    for key in ("agent_transcript_path", "transcript_path"):
+        if event.get(key):
+            path = Path(event[key])
+            if path.name.endswith(f"-{agent}.jsonl"):
+                paths.append(path)
+    # Some CLI versions supply only the parent transcript in SubagentStart.
+    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    today = datetime.now(UTC).strftime("%Y/%m/%d")
+    paths.extend((home / "sessions" / today).glob(f"*-{agent}.jsonl"))
+    for path in paths:
+        try:
+            with path.open() as stream:
+                entry = json.loads(stream.readline())
+            meta = entry["payload"]
+            if (
+                entry["type"] == "session_meta"
+                and meta["id"] == agent
+                and meta["parent_thread_id"] == event["session_id"]
+                and meta["agent_path"].rsplit("/", 1)[-1] == task_name
+            ):
+                return True
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return False
+
+
 def delegated_event(state, event):
     name = event["hook_event_name"]
     agent = event.get("agent_id")
@@ -120,6 +153,7 @@ def delegated_event(state, event):
         and state.get("spawn_call")
         and not state.get("worker")
         and event.get("model") == suggested["model"]
+        and belongs_to_worker(event, state["task_name"])
     ):
         state["worker"] = agent
         state["worker_turn"] = event["turn_id"]
