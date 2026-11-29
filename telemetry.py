@@ -7,12 +7,54 @@ import os
 import secrets
 import sqlite3
 import sys
+import tempfile
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+TRACE_KEYS = ("LANGFUSE_BASE_URL", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY")
+
+
+def tracing_token():
+    marker = Path.home() / ".config/prompt-review/tracing.enabled"
+    try:
+        return str(uuid.UUID(marker.read_text().strip()))
+    except (OSError, ValueError):
+        return None
+
+
+def credentials():
+    config = Path.home() / ".config/prompt-review/langfuse.json"
+    settings = json.loads(config.read_text()) if config.exists() else os.environ
+    if not all(settings.get(key) for key in TRACE_KEYS):
+        raise ValueError("Set the three Langfuse settings before enabling tracing.")
+    return tuple(settings[key] for key in TRACE_KEYS)
+
+
+def set_tracing(mode):
+    marker = Path.home() / ".config/prompt-review/tracing.enabled"
+    if mode == "off":
+        marker.unlink(missing_ok=True)
+    elif mode == "on" and not tracing_token():
+        credentials()
+        marker.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            mode="w", dir=marker.parent, delete=False
+        ) as tmp:
+            tmp.write(str(uuid.uuid4()))
+        os.replace(tmp.name, marker)
+    return "on" if tracing_token() else "off"
+
+
+class Untraced:
+    trace_id = None
+
+    def observation(self, *args):
+        return nullcontext({})
 
 
 def attr(key, value):
@@ -25,7 +67,8 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 class Journal:
-    def __init__(self, base, public_key, secret_key, directory):
+    def __init__(self, base, public_key, secret_key, directory, *, consent=None):
+        self.consent = consent
         url = urlsplit(base)
         if (
             url.scheme not in ("http", "https")
@@ -99,14 +142,17 @@ class Journal:
                 span["parentSpanId"] = outer
             if "error" in result:
                 span["status"] = {"code": 2, "message": result["error"]}
-            with self.db:
-                self.db.execute(
-                    "INSERT INTO pending(payload) VALUES (?)", (json.dumps(span),)
-                )
+            if self.consent is None or self.consent == tracing_token():
+                with self.db:
+                    self.db.execute(
+                        "INSERT INTO pending(payload) VALUES (?)", (json.dumps(span),)
+                    )
 
     def flush(self):
         # Delete only the batch acknowledged by Langfuse. A timeout is retryable.
         while True:
+            if self.consent is not None and self.consent != tracing_token():
+                return False
             rows = self.db.execute(
                 "SELECT id,payload FROM pending ORDER BY id LIMIT 32"
             ).fetchall()

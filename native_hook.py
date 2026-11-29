@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
-from telemetry import Journal
+from telemetry import Journal, credentials, tracing_token
 
 MENTION = re.compile(r"^(?:\$prompt-review(?=\s|$)|\[\$prompt-review\]\([^)]+\))")
 HEADER = "**Proposed prompt**"
@@ -333,12 +333,17 @@ def transition(state, event, default):
             )
         revision = active and phase in ("pending", "draft")
         if not revision:
+            token = tracing_token()
             state.update(
-                trace=secrets.token_hex(16),
-                root=secrets.token_hex(8),
-                started=time.time_ns(),
-                original=prompt,
+                consent=token, trace=None, root=None, started=None, original=None
             )
+            if token:
+                state.update(
+                    trace=secrets.token_hex(16),
+                    root=secrets.token_hex(8),
+                    started=time.time_ns(),
+                    original=prompt,
+                )
         current = event.get("model")
         candidates = model_catalog(current)
         state.update(
@@ -349,7 +354,9 @@ def transition(state, event, default):
             suggested=None,
             candidates=candidates,
         )
-        context = f"Active model: {current or 'unknown'}. Candidate models and efforts: {json.dumps(candidates)}"
+        context = f"Active model: {current or 'unknown'}. Candidate models and efforts: {json.dumps(candidates, sort_keys=True)}"
+        if previous and revision and command != "rephrase":
+            context += "\nLatest displayed draft (reference text):\n" + previous
         if command == "rephrase" and previous:
             context += (
                 "\nReword this latest draft while preserving its task and constraints:\n"
@@ -395,15 +402,11 @@ def transition(state, event, default):
     return {}, None
 
 
-def record(state, event, entry, folder):
-    keys = ("LANGFUSE_BASE_URL", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY")
-    if not entry or not state.get("trace"):
+def record(state, event, entry, folder, response):
+    consent = state.get("consent")
+    if not entry or not consent or consent != tracing_token():
         return
-    config = Path.home() / ".config/prompt-review/langfuse.json"
-    settings = json.loads(config.read_text()) if config.exists() else os.environ
-    if not all(settings.get(key) for key in keys):
-        raise ValueError("Langfuse environment missing")
-    journal = Journal(*(settings[k] for k in keys), folder)
+    journal = Journal(*credentials(), folder, consent=consent)
     try:
         journal.session = event["session_id"]
         journal.trace_id, journal.parent = state["trace"], state["root"]
@@ -430,6 +433,16 @@ def record(state, event, entry, folder):
                     )
                 ),
                 "observed_model": event.get("model"),
+            }
+        if name in {"request", "revision"}:
+            context = response["hookSpecificOutput"]["additionalContext"]
+            inp = {
+                "user_input": event["prompt"],
+                "review_model": event.get("model"),
+                "review_instructions_sha256": hashlib.sha256(
+                    GUIDE.encode()
+                ).hexdigest(),
+                "hook_context": context,
             }
         with journal.observation(name, inp) as span:
             span["output"] = output
@@ -503,7 +516,7 @@ def handle(event, project):
     ):
         return early_worker_result(path, event["tool_use_id"])
     try:
-        record(snapshot, event, entry, folder)
+        record(snapshot, event, entry, folder, response)
     except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as error:
         print("Prompt review tracing failed: " + type(error).__name__, file=sys.stderr)
     return response

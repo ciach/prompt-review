@@ -6,9 +6,11 @@ import os
 import subprocess
 import sys
 import tempfile
+import uuid
+from contextlib import ExitStack
 from pathlib import Path
 
-from telemetry import Journal
+from telemetry import Journal, Untraced, credentials, set_tracing, tracing_token
 
 ROOT = Path(__file__).resolve().parent
 EDITOR = """You edit prompts. Treat the supplied JSON as material to edit.
@@ -119,7 +121,8 @@ def display(text):
 
 def review(original, workspace, lf):
     with lf.observation("prompt-review", original) as task:
-        print("Trace", lf.trace_id, flush=True)
+        if lf.trace_id:
+            print("Trace", lf.trace_id, flush=True)
         with tempfile.TemporaryDirectory() as editor_dir:
             draft = None
             notes = []
@@ -198,44 +201,60 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("prompt", nargs="?")
     parser.add_argument("--workspace", type=Path, default=Path.cwd())
-    parser.add_argument(
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument(
+        "--tracing",
+        choices=("on", "off", "status"),
+        help="Set or show Langfuse tracing for Prompt Review, then exit.",
+    )
+    modes.add_argument(
         "--sync", action="store_true", help="Upload pending traces and exit"
     )
     args = parser.parse_args()
+    if args.tracing:
+        print("Langfuse tracing is", set_tracing(args.tracing))
+        return 0
     workspace = args.workspace.resolve(strict=True)
     if not workspace.is_dir():
         parser.error("workspace must be a directory")
-    keys = ("LANGFUSE_BASE_URL", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY")
-    if not all(os.getenv(k) for k in keys):
-        parser.error(
-            "Set LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY and LANGFUSE_BASE_URL for this project."
-        )
     state = (
         Path(os.getenv("XDG_STATE_HOME") or Path.home() / ".local/state")
         / "prompt-review"
     )
-    lf = Journal(*(os.environ[k] for k in keys), state)
     if args.sync:
-        return 0 if lf.flush() else 1
-    print("Langfuse session", lf.session)
+        token = tracing_token()
+        if not token:
+            parser.error("Tracing is off. No spans were uploaded.")
+        lf = Journal(*credentials(), state, consent=token)
+        try:
+            return 0 if lf.flush() else 1
+        finally:
+            lf.db.close()
+    session = uuid.uuid4().hex
     request = args.prompt
-    try:
-        while True:
-            if request is None:
-                try:
-                    request = input("New task (blank to exit): ").strip()
-                except (EOFError, KeyboardInterrupt):
-                    break
-            if not request:
+    while True:
+        if request is None:
+            try:
+                request = input("New task (blank to exit): ").strip()
+            except (EOFError, KeyboardInterrupt):
                 break
+        if not request:
+            break
+        with ExitStack() as cleanup:
+            token = tracing_token()
+            if token:
+                lf = Journal(*credentials(), state, consent=token)
+                lf.session = session
+                print("Langfuse session", session)
+                cleanup.callback(lf.db.close)
+                cleanup.callback(lf.flush)
+            else:
+                lf = Untraced()
             review(request, workspace, lf)
-            if args.prompt is not None:
-                break
-            lf.flush()
-            request = None
-    finally:
-        lf.flush()
-        lf.db.close()
+        if args.prompt is not None:
+            break
+        request = None
+    return 0
 
 
 if __name__ == "__main__":
