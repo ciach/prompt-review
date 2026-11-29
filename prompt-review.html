@@ -97,12 +97,14 @@ codex</code></pre></div>
   </section>
   <section id="example">
     <h2>Try a review</h2>
+    <p>The active Codex model writes the draft. Use <code>/status</code> to see your chat settings or <code>/model</code> to choose a reviewer. Astra and Sol receive the same versioned instructions and output format. Each can produce different wording, miss different constraints or recommend a different executor. Review the proposed text before approving. <a href="https://developers.openai.com/api/docs/guides/prompt-engineering">OpenAI prompt engineering</a> · <a href="https://developers.openai.com/codex/prompting/">Prompting Codex</a>.</p>
+    <details><summary>What changed when we tried two reviewers?</summary><p>At low reasoning effort, Astra and Sol each reviewed “Print quince on a single line using the shell. Preserve lowercase and the trailing newline.” Both preserved those constraints and suggested GPT-6 Luna at low effort. Their wording differed. This was one sample per model.</p></details>
     <p class="intro">Choose a reply in this offline example. In Codex, type the number and press Enter. The example runs entirely in your browser and uses sample output.</p>
     <div class="console">
       <div class="request"><p class="label">Your request</p>Use the shell to print quince. Suggest Sol with low effort.</div>
       <p class="label">Proposed prompt</p>
       <blockquote id="draft">Use the shell to print the word quince on its own line.</blockquote>
-      <p class="models">Current model <strong>GPT-6.2 Astra</strong> &nbsp;·&nbsp; Suggested model <strong>GPT-6.2 Sol, low effort</strong></p>
+      <p class="models">Review model (current chat) <strong>GPT-6.2 Astra</strong> &nbsp;·&nbsp; Suggested model <strong>GPT-6.2 Sol, low effort</strong></p>
       <p>A single shell command needs little reasoning.</p>
       <div id="controls" hidden>
         <div class="buttons" role="group" aria-label="Try a review choice">
@@ -132,17 +134,18 @@ codex</code></pre></div>
         <option value="3">3, an edit, “ok” or “yes” · Review again</option>
         <option value="4">4 · Cancel</option>
       </select>
+      <label><input id="trace-example" type="checkbox"> Show Langfuse traffic in this example</label>
     </div>
     <figure class="sequence" aria-labelledby="sequence-title">
       <figcaption id="sequence-title">Call sequence</figcaption>
       <div class="actors" aria-hidden="true"><span>You</span><span>Codex CLI</span><span>Python hook</span><span>Model service</span><span>Shell</span><span>Langfuse</span></div>
       <ol id="messages"></ol>
-      <noscript><p>You → Codex CLI → local hook → Codex CLI → active model → first draft. After approval, Codex sends the draft to the active model or starts a worker on the suggested model. Codex runs requested tools and returns their results to the model. Hooks queue trace data locally and send it to Langfuse at the end of recorded turns. An edit repeats the review step. Cancellation closes the draft.</p></noscript>
+      <noscript><p>You → Codex CLI → local hook → Codex CLI → active model → first draft. After approval, Codex sends the draft to the active model or starts a worker on the suggested model. Codex runs requested tools and returns their results to the model. When tracing is enabled, hooks queue trace data locally and send it to Langfuse at the end of recorded turns. An edit repeats the review step. Cancellation closes the draft.</p></noscript>
     </figure>
     <p id="route-note" aria-live="polite"></p>
     <details><summary>What the arrows count</summary>
       <p>A model arrow represents a logical request through your Codex login. Codex includes turn instructions and relevant context, and may stream, retry or make further requests as tools run. The Python hook reads the local model catalog and supplies review instructions. The active model writes the draft and recommends a model in that same review turn.</p>
-      <p>The hook stores review state in a per-session JSON file and queues observations in SQLite. At the end of a recorded main turn it sends batches by HTTP POST to <code>LANGFUSE_BASE_URL</code> at <code>/api/public/otel/v1/traces</code>. Those batches can include original prompts, drafts, choices, tool inputs and outputs, and final replies. Langfuse traces cover these hook events; exact internal model request counts require separate instrumentation.</p>
+      <p>The hook stores review state in a per-session JSON file and, when tracing is enabled, queues observations in SQLite. At the end of a recorded main turn it sends batches by HTTP POST to <code>LANGFUSE_BASE_URL</code> at <code>/api/public/otel/v1/traces</code>. Those batches can include original prompts, drafts, choices, tool inputs and outputs, and final replies. Langfuse traces cover these hook events; exact internal model request counts require separate instrumentation.</p>
     </details>
   </section>
   <section id="latency">
@@ -167,9 +170,10 @@ codex</code></pre></div>
     </section>
     <section id="traces">
       <h2>Follow a run in Langfuse</h2>
-      <p>Open the trace for a request to read the original input, drafts, review decision, and final reply. Requests from the same chat share a session ID.</p>
+      <p>Langfuse tracing is off by default. From this checkout, use <code>python3 review.py --tracing on</code> for a test and <code>python3 review.py --tracing off</code> afterward. Use <code>--tracing status</code> to check. Saved credentials alone do not turn it on. Opt-in applies to new requests. With tracing off, approval still works and Prompt Review skips trace storage and uploads.</p>
+      <p>When enabled, the request and revision observations include the actual reviewer, user input, hook context and a fingerprint of the fixed instructions. Open the trace for a request to read the original input, drafts, review decision, and final reply. Requests from the same chat share a session ID.</p>
       <p>For the worker path in this example, look for <code>worker-start</code> to confirm the model, <code>tool.Bash</code> to inspect the command and its output, and <code>worker-result</code> to see what came back to the chat.</p>
-      <p>If Langfuse is offline, spans stay in a local queue. With the matching Langfuse settings exported, run <code>python3 review.py --sync</code> from the checkout to retry delivery.</p>
+      <p>While tracing is enabled, if Langfuse is offline, spans stay in a local queue. With the matching Langfuse settings exported, run <code>python3 review.py --sync</code> from the checkout to retry delivery.</p>
       <details><summary>How Codex holds a draft for approval</summary>
         <p>The skill writes the draft. Hooks keep the pending draft for each chat and block supported local tools, including shell commands and file edits, until approval. Hosted web search and input sent to an already running shell fall outside that hook coverage.</p>
         <p>For installation and hook setup, see the <a href="README.md">repository README</a>.</p>
@@ -187,14 +191,14 @@ codex</code></pre></div>
     [1, 3, 'Model request', 'The active chat model receives the request and review context.'],
     [3, 1, 'Model response', 'A proposed prompt, suggested model and effort, or a clarifying question.'],
     [1, 0, 'Display', 'Read the draft and its recommendation.'],
-    [1, 2, 'Local hook', 'Stop saves the draft for this chat and queues the observation.'],
+    [1, 2, 'Local hook', 'Stop saves the draft for this chat.'],
     [2, 5, 'Trace upload', 'POST queued request and draft spans to Langfuse.']
   ];
   const shellCall = [
     [1, 2, 'Local hook', 'PreToolUse checks that this turn is authorized to use the shell.'],
     [1, 4, 'Tool call', 'Run the shell command in the workspace.'],
     [4, 1, 'Tool output', 'The command returns “quince”.'],
-    [1, 2, 'Local hook', 'PostToolUse queues the shell input and output.'],
+    [1, 2, 'Local hook', 'PostToolUse receives the shell input and output.'],
     [1, 3, 'Model request', 'Send the shell result back to the executing model.'],
     [3, 1, 'Model response', 'The executing model returns its answer.']
   ];
@@ -238,12 +242,13 @@ codex</code></pre></div>
         [1, 2, 'Local hook', 'UserPromptSubmit interprets the reply against this chat’s pending draft.'],
         ...route.rows,
         [1, 0, 'Display', key === '3' ? 'Review the new wording or answer the question.' : key === '4' ? 'Read the cancellation acknowledgement.' : 'Read the shell output in your chat.'],
-        [1, 2, 'Local hook', key === '3' ? 'Stop saves the revised draft or clarification.' : 'Stop closes the review and records the outcome.'],
+        [1, 2, 'Local hook', key === '3' ? 'Stop saves the revised draft or clarification.' : 'Stop closes the review.'],
         [2, 5, 'Trace upload', 'POST pending observations; keep them queued if delivery fails.']);
     }
     const list = document.querySelector('#messages');
     list.replaceChildren();
     for (const [from, to, kind, payload] of rows) {
+      if (to === 5 && !document.querySelector('#trace-example').checked) continue;
       const row = document.createElement('li');
       const description = document.createElement('div');
       const title = document.createElement('strong');
@@ -267,6 +272,7 @@ codex</code></pre></div>
     document.querySelector('#route').value = key;
   }
   document.querySelector('#route').addEventListener('change', event => drawRoute(event.target.value));
+  document.querySelector('#trace-example').addEventListener('change', () => drawRoute(document.querySelector('#route').value));
   document.querySelector('.flow-picker').hidden = false;
   drawRoute('2');
   const draft = document.querySelector('#draft');
