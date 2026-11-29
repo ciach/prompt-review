@@ -2,6 +2,8 @@
 
 Review a task, revise the wording, and give Codex the exact draft you approved. Each request has one Langfuse trace. Requests entered during the same interactive run share a Langfuse session.
 
+[Open the HTML guide and try a review](prompt-review.html) by downloading the file and opening it in your browser.
+
 ## Native Codex workflow
 
 Start `codex` in this checkout and type a task. In another project, prefix the task with `$prompt-review`. Codex asks a clarifying question or shows a **Proposed prompt**, the current model, a suggested model and reasoning effort, and a short reason. Suggestions use the models listed in the local Codex catalog and the active model.

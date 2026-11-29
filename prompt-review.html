@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Prompt Review · A guide for Codex</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --paper: #faf9f5; --ink: #172d30; --muted: #4b6261; --line: #c9d3cc;
+      --accent: #00694e; --panel: #142e30; --mint: #a4e4bc;
+      --sans: "DM Sans", system-ui, sans-serif;
+      --serif: "Source Serif 4", Georgia, serif;
+      --mono: "IBM Plex Mono", ui-monospace, monospace;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font: 1rem/1.6 var(--sans); }
+    main, nav { width: min(1040px, 92%); margin: auto; }
+    nav { display: flex; flex-wrap: wrap; gap: .5rem 1.6rem; padding: 1.1rem 0; border-bottom: 1px solid var(--line); }
+    nav a, a { color: var(--accent); text-underline-offset: .22em; }
+    header { max-width: 49rem; padding: clamp(2.5rem, 7vw, 5.5rem) 0 1rem; }
+    h1, h2 { font-family: var(--serif); line-height: 1.12; font-weight: 500; margin: 0 0 .7rem; }
+    h1 { font-size: clamp(3.3rem, 8vw, 6rem); letter-spacing: -.055em; }
+    h2 { font-size: clamp(1.7rem, 4vw, 2.6rem); letter-spacing: -.035em; }
+    header p { font-size: 1.22rem; color: var(--muted); max-width: 47rem; }
+    p { margin: .45rem 0 1rem; }
+    code, kbd, pre { font-family: var(--mono); }
+    code, kbd { font-size: .9em; }
+    :focus-visible { outline: 3px solid #c36911; outline-offset: 3px; }
+    section { padding: 2rem 0; }
+    .start { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem 2rem; border-block: 1px solid var(--line); }
+    .start h2 { grid-column: 1 / -1; margin: 0; }
+    .start p { margin: 0; }
+    .command { margin: .55rem 0 0; padding: .6rem .85rem; background: #eaf0ea; overflow-x: auto; border-left: 3px solid var(--accent); }
+    .intro { max-width: 48rem; color: var(--muted); }
+    .console { padding: clamp(1.3rem, 4vw, 2.6rem); background: var(--panel); color: #f3f7ee; border-radius: .85rem; }
+    .console .label { color: var(--mint); font: .88rem var(--mono); margin: 0 0 .32rem; }
+    .console .request { padding-bottom: 1.25rem; border-bottom: 1px solid #526969; margin-bottom: 1.25rem; }
+    blockquote { font: clamp(1.35rem, 3.5vw, 2rem)/1.32 var(--serif); margin: .5rem 0 1.15rem; }
+    .models { color: #c5d8d2; margin-bottom: .35rem; }
+    .buttons { display: flex; gap: .55rem; flex-wrap: wrap; margin: 1.35rem 0 .9rem; }
+    button { cursor: pointer; font: 600 .95rem var(--sans); padding: .6rem .75rem; border: 1px solid #98b3a9; border-radius: .4rem; background: transparent; color: #f1f7ef; }
+    button:hover:enabled { background: #284b46; }
+    button:disabled { opacity: .55; cursor: default; }
+    kbd { margin-right: .32em; color: var(--mint); }
+    .feedback { border-top: 1px solid #526969; padding-top: .9rem; }
+    .feedback p { margin: .2rem 0; }
+    .feedback pre { margin: .6rem 0 0; color: var(--mint); }
+    #reset { margin-top: .75rem; }
+    dl { margin: 1.1rem 0 0; }
+    dt { font-weight: 700; margin-top: .85rem; }
+    dd { margin: .15rem 0; color: var(--muted); }
+    .info { display: grid; grid-template-columns: 1fr 1fr; gap: 1.3rem 3rem; padding-bottom: 3.2rem; }
+    .info section { border-top: 1px solid var(--line); }
+    @media (max-width: 650px) { .start, .info { grid-template-columns: 1fr; } .info { gap: 0; } }
+    @media print { nav, .buttons, #reset { display: none; } .console { background: white; color: black; border: 1px solid; } .console * { color: black !important; } }
+  </style>
+</head>
+<body>
+<nav aria-label="Guide sections"><a href="#start">Start in Codex</a><a href="#example">Try the example</a><a href="#choices">Your choices</a><a href="#traces">Langfuse traces</a></nav>
+<main>
+  <header>
+    <h1>Prompt Review</h1>
+    <p>Write a task in Codex. Review the wording and the suggested model. Your reply decides which draft runs and which model does the work.</p>
+  </header>
+  <section class="start" id="start">
+    <h2>Start in Codex</h2>
+    <div><p>From the Prompt Review checkout, start Codex and type your task.</p><pre class="command"><code>cd ~/Nauka/prompt-review
+codex</code></pre></div>
+    <div><p>In another checkout, start your message with <code>$prompt-review</code> to review that task.</p><pre class="command"><code>$prompt-review Explain this repo.</code></pre></div>
+  </section>
+  <section id="example">
+    <h2>Try a review</h2>
+    <p class="intro">Choose a reply in this offline example. In Codex, type the number and press Enter. The example runs entirely in your browser and uses sample output.</p>
+    <div class="console">
+      <div class="request"><p class="label">Your request</p>Use the shell to print quince. Suggest Sol with low effort.</div>
+      <p class="label">Proposed prompt</p>
+      <blockquote id="draft">Use the shell to print the word quince on its own line.</blockquote>
+      <p class="models">Current model <strong>GPT-6.2 Astra</strong> &nbsp;·&nbsp; Suggested model <strong>GPT-6.2 Sol, low effort</strong></p>
+      <p>A single shell command needs little reasoning.</p>
+      <div id="controls" hidden>
+        <div class="buttons" role="group" aria-label="Try a review choice">
+          <button type="button" data-choice="1"><kbd>1</kbd> Run it</button>
+          <button type="button" data-choice="2"><kbd>2</kbd> Run suggested</button>
+          <button type="button" data-choice="3"><kbd>3</kbd> Rephrase</button>
+          <button type="button" data-choice="4"><kbd>4</kbd> Cancel it</button>
+        </div>
+        <div class="feedback" role="status" aria-live="polite" aria-atomic="true">
+          <p id="status">The draft is waiting for your reply.</p>
+          <pre id="output" hidden><code>quince</code></pre>
+        </div>
+        <button type="button" id="reset" hidden>Try again</button>
+      </div>
+      <noscript>Read the four choices below to follow the example.</noscript>
+    </div>
+  </section>
+  <div class="info">
+    <section id="choices">
+      <h2>Your four choices</h2>
+      <dl>
+        <dt>1 · Run it</dt><dd>Execute the latest draft once with the chat’s active model and settings.</dd>
+        <dt>2 · Run suggested</dt><dd>Codex gives a native worker the approved text and the recommended model and effort. The worker uses the same workspace and returns its result to this chat. If the recommendation already matches the active model and calls for the current effort, Codex can run it directly.</dd>
+        <dt>3 · Rephrase</dt><dd>See another wording and recommendation before approving. You can also type a specific edit, such as “Print pear instead.”</dd>
+        <dt>4 · Cancel it</dt><dd>Discard the pending draft. The full replies above also work, as does <code>Cancel</code>.</dd>
+      </dl>
+      <p>Shortcuts apply only while a draft is pending. If Codex asks “How many files?”, replying <code>2</code> answers the question.</p>
+    </section>
+    <section id="traces">
+      <h2>Follow a run in Langfuse</h2>
+      <p>Open the trace for a request to read the original input, drafts, review decision, and final reply. Requests from the same chat share a session ID.</p>
+      <p>For the worker path in this example, look for <code>worker-start</code> to confirm the model, <code>tool.Bash</code> to inspect the command and its output, and <code>worker-result</code> to see what came back to the chat.</p>
+      <p>If Langfuse is offline, spans stay in a local queue. With the matching Langfuse settings exported, run <code>python3 review.py --sync</code> from the checkout to retry delivery.</p>
+      <details><summary>How Codex holds a draft for approval</summary>
+        <p>The skill writes the draft. Hooks keep the pending draft for each chat and block supported local tools, including shell commands and file edits, until approval. Hosted web search and input sent to an already running shell fall outside that hook coverage.</p>
+        <p>For installation and hook setup, see the <a href="README.md">repository README</a>.</p>
+      </details>
+    </section>
+  </div>
+</main>
+<script>
+  const draft = document.querySelector('#draft');
+  const original = draft.textContent;
+  const rephrased = 'Print quince on a single line using the shell.';
+  const statusLine = document.querySelector('#status');
+  const output = document.querySelector('#output');
+  const reset = document.querySelector('#reset');
+  const choices = document.querySelectorAll('[data-choice]');
+  const outcomes = {
+    '1': 'Astra ran the approved draft. Shell output',
+    '2': 'A Sol worker ran the approved draft at low effort. Shell output',
+    '3': 'The wording has changed. This draft is waiting for approval.',
+    '4': 'Draft discarded. The command did not run.'
+  };
+  for (const button of choices) {
+    button.addEventListener('click', () => {
+      const choice = button.dataset.choice;
+      statusLine.textContent = outcomes[choice];
+      output.hidden = choice !== '1' && choice !== '2';
+      if (choice === '3') {
+        draft.textContent = draft.textContent === original ? rephrased : original;
+      } else {
+        for (const option of choices) option.disabled = true;
+        reset.hidden = false;
+        reset.focus();
+      }
+    });
+  }
+  reset.addEventListener('click', () => {
+    draft.textContent = original;
+    output.hidden = true;
+    reset.hidden = true;
+    statusLine.textContent = 'The draft is waiting for your reply.';
+    for (const option of choices) option.disabled = false;
+    choices[0].focus();
+  });
+  document.querySelector('#controls').hidden = false;
+</script>
+</body>
+</html>
